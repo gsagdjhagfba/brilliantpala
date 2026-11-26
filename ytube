@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- YouTube embeds require a Referer header (otherwise: Error 153) -->
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>YT / MINIMAL</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background:#FAFAFA; color:#111111; font-family:Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; -webkit-font-smoothing:antialiased; }
+    .mono { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+    .clamp-2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+    [hidden] { display:none !important; }
+    :focus-visible { outline:2px solid #111111; outline-offset:2px; }
+    input[type="search"]::-webkit-search-cancel-button { -webkit-appearance:none; }
+    @media (prefers-reduced-motion: reduce) { * { scroll-behavior:auto !important; } }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ───────── Top bar ───────── -->
+  <header class="sticky top-0 z-20 bg-[#FAFAFA] border-b border-[#E5E5E5]">
+    <div class="max-w-6xl mx-auto px-4 py-3 grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_minmax(0,28rem)_1fr] items-center gap-3">
+      <button id="brand" type="button" class="justify-self-start text-sm font-semibold tracking-[0.18em]">YT / MINIMAL</button>
+
+      <form id="searchForm" role="search" class="order-3 col-span-2 sm:order-none sm:col-span-1">
+        <input id="searchInput" type="search" autocomplete="off" aria-label="Search YouTube" placeholder="Search YouTube  ( / )"
+               class="w-full bg-white border border-[#E5E5E5] rounded-none px-3 py-2 text-sm outline-none focus:border-[#111111]">
+      </form>
+
+      <button id="keyToggle" type="button" aria-expanded="false" aria-controls="keyPanel"
+              class="justify-self-end bg-white border border-[#E5E5E5] px-3 py-2 text-xs hover:border-[#111111]">API Key</button>
+    </div>
+
+    <div id="keyPanel" hidden class="border-t border-[#E5E5E5] bg-white">
+      <form id="keyForm" class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center gap-2">
+        <input id="keyInput" type="password" autocomplete="off" spellcheck="false" aria-label="YouTube Data API v3 key" placeholder="Paste YouTube Data API v3 key"
+               class="mono flex-1 min-w-[12rem] border border-[#E5E5E5] px-3 py-2 text-xs outline-none focus:border-[#111111]">
+        <button type="submit" class="bg-[#111111] text-white border border-[#111111] px-4 py-2 text-xs">Save</button>
+        <button id="keyRemove" type="button" class="border border-[#E5E5E5] px-4 py-2 text-xs hover:border-[#111111]">Remove</button>
+        <p class="w-full text-xs text-neutral-500">Stored only in this browser (localStorage) and sent only to googleapis.com.</p>
+      </form>
+    </div>
+  </header>
+
+  <main class="flex-1 w-full max-w-6xl mx-auto px-4 py-6">
+
+    <p id="fileWarning" hidden class="mb-4 bg-white border border-[#111111] px-4 py-3 text-sm">
+      YouTube blocks playback (Error 153) when a page is opened straight from disk. In this file's folder run
+      <code class="mono">python -m http.server 8000</code>, then open
+      <code class="mono">http://localhost:8000/yt-minimal.html</code>.
+    </p>
+
+    <!-- ───────── Theater ───────── -->
+    <section id="theater" aria-label="Player" class="bg-white border border-[#E5E5E5]">
+      <div id="playerBox" class="aspect-video w-full bg-[#111111]"></div>
+      <div class="p-4 border-t border-[#E5E5E5]">
+        <h1 id="nowTitle" class="text-lg font-semibold leading-snug"></h1>
+        <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-neutral-600">
+          <span id="nowChannel"></span>
+          <span id="nowMeta" class="mono text-xs self-center"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────── Feed ───────── -->
+    <section aria-label="Videos" class="mt-8">
+      <div class="flex items-baseline justify-between gap-4 border-b border-[#E5E5E5] pb-2">
+        <h2 id="feedHeading" class="text-xs font-semibold uppercase tracking-[0.18em] truncate"></h2>
+        <span id="feedCount" class="mono text-xs text-neutral-500 shrink-0"></span>
+      </div>
+      <p id="status" role="status" hidden class="mt-4 bg-white border border-[#E5E5E5] px-4 py-3 text-sm"></p>
+      <div id="grid" class="mt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"></div>
+    </section>
+  </main>
+
+  <footer class="border-t border-[#E5E5E5]">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex justify-between items-center">
+      <span class="mono text-xs text-neutral-500">Powered by YouTube</span>
+      <span class="mono text-[10px] tracking-[0.25em] border border-[#E5E5E5] bg-white px-2 py-1">VSD</span>
+    </div>
+  </footer>
+
+<script>
+  const API = "https://www.googleapis.com/youtube/v3/";
+  const KEY_STORE = "yt_minimal_api_key";
+
+  // Built-in feed (Blender open movies). Unknown dates are left empty rather than guessed.
+  const FALLBACK = [
+    { id: "aqz-KE-bpKQ", title: "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film", channel: "Blender", date: "2014-11-10" },
+    { id: "eRsGyueVLvQ", title: "Sintel - Open Movie by Blender Foundation", channel: "Blender" },
+    { id: "R6MlUcmOul8", title: "Tears of Steel - Blender VFX Open Movie", channel: "Blender", date: "2012-09-26" },
+    { id: "WhWc3b3KhnY", title: "Spring - Blender Open Movie", channel: "Blender Studio", date: "2019-04-04" },
+    { id: "_cMxraX_5RE", title: "Sprite Fright - Blender Open Movie", channel: "Blender Studio", date: "2021-10-29" },
+    { id: "SkVqJ1SGeL0", title: "Caminandes 3: Llamigos", channel: "Blender", date: "2016-01-29" },
+    { id: "PVGeM40dABA", title: "Coffee Run - Blender Open Movie", channel: "Blender Studio" },
+    { id: "TLkA0RELQ1g", title: "Elephants Dream", channel: "Blender" }
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  let currentId = null;
+  let requestNo = 0;   // ignores responses from superseded requests
+  let memoryKey = "";  // used if localStorage is unavailable
+
+  /* ───── Storage ───── */
+  function getKey() {
+    try { return localStorage.getItem(KEY_STORE) || memoryKey; } catch { return memoryKey; }
+  }
+  function setKey(value) {
+    memoryKey = value;
+    try {
+      value ? localStorage.setItem(KEY_STORE, value) : localStorage.removeItem(KEY_STORE);
+      return true;
+    } catch { return false; }
+  }
+
+  /* ───── Formatting ───── */
+  // The API returns HTML entities in titles (&amp; &#39;). Output is only ever set via textContent.
+  const decode = (s = "") => new DOMParser().parseFromString(s, "text/html").documentElement.textContent;
+
+  const formatDate = (iso) => iso
+    ? new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })
+    : "";
+
+  const formatViews = (n) => n === undefined
+    ? ""
+    : new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(Number(n)) + " views";
+
+  function formatDuration(iso) {
+    const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso || "");
+    if (!m) return "";
+    const [d, h, min, s] = m.slice(1).map((x) => Number(x || 0));
+    const hours = d * 24 + h;
+    if (!hours && !min && !s) return "";
+    const pad = (x) => String(x).padStart(2, "0");
+    return hours ? `${hours}:${pad(min)}:${pad(s)}` : `${min}:${pad(s)}`;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  /* ───── API ───── */
+  async function api(endpoint, params) {
+    const url = API + endpoint + "?" + new URLSearchParams({ ...params, key: getKey() });
+    let response;
+    try { response = await fetch(url); }
+    catch { throw new Error("Network error. Check your connection and try again."); }
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const reason = data.error?.errors?.[0]?.reason || "";
+      if (/quota|rateLimit/i.test(reason)) throw new Error("API quota reached for this key. It resets at midnight Pacific Time.");
+      throw new Error(decode(data.error?.message) || `Request failed (${response.status}).`);
+    }
+    return data;
+  }
+
+  function fromItem(item) {
+    const s = item.snippet;
+    return {
+      id: typeof item.id === "string" ? item.id : item.id.videoId,
+      title: decode(s.title),
+      channel: decode(s.channelTitle),
+      date: s.publishedAt,
+      thumb: s.thumbnails?.high?.url || s.thumbnails?.medium?.url,
+      duration: formatDuration(item.contentDetails?.duration),
+      views: item.statistics?.viewCount,
+      live: s.liveBroadcastContent === "live"
+    };
+  }
+
+  async function searchVideos(query) {
+    const data = await api("search", { part: "snippet", type: "video", videoEmbeddable: "true", maxResults: "12", q: query });
+    const videos = data.items.map(fromItem);
+    if (!videos.length) return videos;
+
+    // search.list has no duration or view count, so fetch them in one extra call.
+    try {
+      const details = await api("videos", { part: "snippet,contentDetails,statistics", id: videos.map((v) => v.id).join(",") });
+      const byId = new Map(details.items.map((i) => [i.id, fromItem(i)]));
+      return videos.map((v) => byId.get(v.id) || v);
+    } catch {
+      return videos; // results still work without the extras
+    }
+  }
+
+  async function trendingVideos() {
+    const data = await api("videos", { part: "snippet,contentDetails,statistics,status", chart: "mostPopular", maxResults: "12" });
+    return data.items.filter((i) => i.status?.embeddable !== false).map(fromItem);
+  }
+
+  /* ───── Player ───── */
+  function play(video) {
+    currentId = video.id;
+
+    // A fresh iframe (rather than changing src) keeps the Back button clean.
+    const frame = el("iframe", "block w-full h-full border-0");
+    frame.title = video.title;
+    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    frame.allowFullscreen = true;
+    frame.referrerPolicy = "strict-origin-when-cross-origin";
+    // No allow-popups / allow-top-navigation: links inside the player cannot leave this page.
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation");
+    frame.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.id)}?autoplay=1&rel=0&modestbranding=1`;
+    $("playerBox").replaceChildren(frame);
+
+    $("nowTitle").textContent = video.title;
+    $("nowChannel").textContent = video.channel;
+    $("nowMeta").textContent = [formatDate(video.date), formatViews(video.views), video.live ? "LIVE" : video.duration].filter(Boolean).join("  ·  ");
+    document.title = `${video.title} — YT / MINIMAL`;
+    markActive();
+  }
+
+  function markActive() {
+    document.querySelectorAll("[data-id]").forEach((card) => {
+      const active = card.dataset.id === currentId;
+      card.classList.toggle("border-[#111111]", active);
+      card.classList.toggle("border-[#E5E5E5]", !active);
+      card.setAttribute("aria-current", String(active));
+      card.querySelector("[data-playing]").hidden = !active;
+    });
+  }
+
+  /* ───── Feed ───── */
+  function card(video) {
+    const button = el("button", "group text-left bg-white border border-[#E5E5E5] hover:border-[#111111] flex flex-col");
+    button.type = "button";
+    button.dataset.id = video.id;
+
+    const media = el("div", "relative aspect-video w-full overflow-hidden border-b border-[#E5E5E5] bg-[#E5E5E5]");
+    const img = el("img", "w-full h-full object-cover grayscale group-hover:grayscale-0 group-focus-visible:grayscale-0");
+    img.src = video.thumb || `https://i.ytimg.com/vi/${video.id}/hqdefault.jpg`;
+    img.alt = "";
+    img.loading = "lazy";
+    media.append(img);
+
+    const badge = video.live ? "LIVE" : video.duration;
+    if (badge) media.append(el("span", "mono absolute bottom-1 right-1 bg-[#111111] text-white text-[11px] px-1.5 py-0.5", badge));
+
+    const playing = el("span", "mono absolute top-1 left-1 bg-white text-[#111111] border border-[#111111] text-[10px] px-1.5 py-0.5", "PLAYING");
+    playing.dataset.playing = "";
+    playing.hidden = true;
+    media.append(playing);
+
+    const body = el("div", "p-3 w-full");
+    body.append(
+      el("h3", "clamp-2 text-sm font-medium leading-snug", video.title),
+      el("p", "mt-1 text-xs text-neutral-500 truncate", video.channel)
+    );
+    const meta = [formatViews(video.views), formatDate(video.date)].filter(Boolean).join(" · ");
+    if (meta) body.append(el("p", "mono mt-1 text-[11px] text-neutral-500", meta));
+
+    button.append(media, body);
+    button.addEventListener("click", () => {
+      play(video);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+    return button;
+  }
+
+  function showStatus(message) {
+    $("status").textContent = message;
+    $("status").hidden = !message;
+  }
+
+  function render(heading, videos) {
+    $("feedHeading").textContent = heading;
+    $("feedCount").textContent = `${videos.length} video${videos.length === 1 ? "" : "s"}`;
+    $("grid").replaceChildren(...videos.map(card));
+    markActive();
+  }
+
+  function showSkeleton(heading) {
+    $("feedHeading").textContent = heading;
+    $("feedCount").textContent = "loading…";
+    $("grid").replaceChildren(...Array.from({ length: 8 }, () => {
+      const box = el("div", "bg-white border border-[#E5E5E5]");
+      box.append(el("div", "aspect-video bg-[#E5E5E5] animate-pulse"), el("div", "h-16"));
+      return box;
+    }));
+  }
+
+  /* ───── Views ───── */
+  async function loadHome() {
+    const mine = ++requestNo;
+    showStatus("");
+    if (!getKey()) {
+      render("Featured", FALLBACK);
+      return FALLBACK;
+    }
+    showSkeleton("Trending");
+    try {
+      const videos = await trendingVideos();
+      if (mine !== requestNo) return null;
+      render("Trending", videos);
+      return videos;
+    } catch (error) {
+      if (mine !== requestNo) return null;
+      render("Featured", FALLBACK);
+      showStatus(error.message);
+      return FALLBACK;
+    }
+  }
+
+  async function runSearch(query) {
+    const mine = ++requestNo;
+    showStatus("");
+
+    if (!getKey()) {
+      const q = query.toLowerCase();
+      const matches = FALLBACK.filter((v) => `${v.title} ${v.channel}`.toLowerCase().includes(q));
+      render(matches.length ? `Built-in matches: ${query}` : "Featured", matches.length ? matches : FALLBACK);
+      showStatus("Searching all of YouTube needs an API key. Add one with the API Key button, then press Enter again.");
+      toggleKeyPanel(true);
+      return;
+    }
+
+    showSkeleton(`Results: ${query}`);
+    try {
+      const videos = await searchVideos(query);
+      if (mine !== requestNo) return;
+      render(`Results: ${query}`, videos);
+      if (!videos.length) showStatus("No videos found. Try different words.");
+    } catch (error) {
+      if (mine !== requestNo) return;
+      render("Featured", FALLBACK);
+      showStatus(error.message);
+    }
+  }
+
+  /* ───── Events ───── */
+  function toggleKeyPanel(open = $("keyPanel").hidden) {
+    $("keyPanel").hidden = !open;
+    $("keyToggle").setAttribute("aria-expanded", String(open));
+    if (open) {
+      $("keyInput").value = getKey();
+      $("keyInput").focus();
+    }
+  }
+
+  function refreshKeyLabel() {
+    $("keyToggle").textContent = getKey() ? "API Key ✓" : "API Key";
+  }
+
+  $("keyToggle").addEventListener("click", () => toggleKeyPanel());
+
+  $("keyForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const stored = setKey($("keyInput").value.trim());
+    refreshKeyLabel();
+    toggleKeyPanel(false);
+    const query = $("searchInput").value.trim();
+    query ? await runSearch(query) : await loadHome();
+    if (!stored) showStatus("This browser blocked storage, so the key will be forgotten when the page closes.");
+  });
+
+  $("keyRemove").addEventListener("click", () => {
+    setKey("");
+    $("keyInput").value = "";
+    refreshKeyLabel();
+    toggleKeyPanel(false);
+    loadHome();
+  });
+
+  $("searchForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const query = $("searchInput").value.trim();
+    $("searchInput").blur();
+    window.scrollTo({ top: 0 });
+    if (!query) return loadHome();
+    runSearch(query).then(() => {
+      // Bring results into view; the player sits above the grid.
+      if ($("keyPanel").hidden) $("feedHeading").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+  });
+
+  $("brand").addEventListener("click", () => {
+    $("searchInput").value = "";
+    loadHome();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) {
+      event.preventDefault();
+      $("searchInput").focus();
+    }
+    if (event.key === "Escape" && !$("keyPanel").hidden) toggleKeyPanel(false);
+  });
+
+  /* ───── Start ───── */
+  $("fileWarning").hidden = location.protocol !== "file:";
+  refreshKeyLabel();
+  play(FALLBACK[0]); // default video, shown immediately
+  loadHome();
+</script>
+</body>
+</html>
